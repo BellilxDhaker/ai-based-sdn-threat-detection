@@ -1,0 +1,51 @@
+# Random Forest training, tuning and evaluation configuration.
+# Single model by course requirement: RandomForestClassifier (scikit-learn).
+#
+# The ordered 12-feature input vector is defined ONCE in src/features.py and
+# reused verbatim by the dataset pipeline and the live SDN pipeline
+# (contract frozen in models/feature_spec.json).
+
+model:
+  seed: 42
+  # Training-only cross-validation (stratified).
+  cv_folds: 3
+  # Tuning objective: PARTIAL ROC-AUC below max_fpr — the deployed objective is
+  # recall at a constrained false-positive rate (see threshold below), not
+  # ranking quality over the whole FPR range. "partial_auc" is resolved to a
+  # roc_auc(max_fpr=...) scorer in src/models/train.py.
+  scoring: partial_auc
+  max_fpr: 0.05
+  # 18-candidate grid (3-fold CV -> 54 fits). Covers the previous winner's
+  # neighbourhood, finer leaf/depth resolution, and class-weight variants;
+  # n_estimators is fixed high (variance reduction) rather than tuned, because
+  # tree count mainly trades latency against smoothness.
+  grid:
+    n_estimators: [800]
+    max_depth: [16, 24, null]
+    min_samples_leaf: [4, 8, 16]
+    max_features: ["sqrt"]
+    class_weight: [null, balanced_subsample]
+  n_jobs: -1                 # parallel candidate evaluation during the search
+  # Threshold selection on the validation split (never on the test split).
+  # fpr_constrained: maximise recall subject to validation FPR <= max_val_fpr —
+  # the safe operating point for a system that BLOCKS traffic. Bootstrap
+  # confidence intervals quantify how well that cap transfers.
+  threshold:
+    strategy: fpr_constrained    # fpr_constrained | f1_on_validation | fixed
+    max_val_fpr: 0.05
+    fixed_value: 0.5
+    also_report_f1_optimal: true
+
+evaluation:
+  figures_dir: reports/figures
+  tables_dir: reports/tables
+  # Percentile-bootstrap confidence intervals for the headline metrics.
+  bootstrap_iterations: 1000
+  bootstrap_seed: 42
+
+artifacts:
+  model: models/rf_model.joblib
+  feature_spec: models/feature_spec.json
+  metadata: models/metadata.json
+  evaluation: models/evaluation.json
+  threshold_baseline: models/threshold_baseline.json
