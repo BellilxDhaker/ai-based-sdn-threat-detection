@@ -1,0 +1,66 @@
+# Dataset provenance, integrity and split configuration.
+# All values below were verified empirically during dataset screening (2026-10).
+
+dataset:
+  name: UNSW-NB15
+  citation: "N. Moustafa and J. Slay, 'UNSW-NB15: a comprehensive data set for network intrusion detection systems (UNSW-NB15 network data set)', MilCIS 2015."
+  official_page: https://research.unsw.edu.au/projects/unsw-nb15-dataset
+  license: "Free for academic research use (UNSW)."
+  description: >
+    Reduced official partition of UNSW-NB15 (175,341 train / 82,332 test flows)
+    generated with IXIA PerfectStorm in the ACCS Cyber Range Lab; labelled
+    normal vs. attack with attack categories (DoS, Exploits, Fuzzers, ...).
+
+  # Download sources are tried in order. kagglehub works anonymously in Google Colab.
+  sources:
+    - type: kagglehub
+      ref: primus11/unsw-nb15-dataset
+      # NOTE: this mirror's FILE NAMES ARE SWAPPED relative to their content.
+      # Files are verified by row count + sha256, never by name.
+      files:
+        train: unsw_test.csv    # 175,341 rows -> official training partition
+        test: unsw_train.csv    # 82,332 rows  -> official testing partition
+    # URL mirrors (no authentication) — must provide BOTH partitions via
+    # url_train / url_test keys; sources are tried in order.
+    - type: url
+      url_train: https://huggingface.co/datasets/lacg030175/UNSW-NB15/resolve/main/standard/train-00000-of-00001.parquet
+      url_test: https://huggingface.co/datasets/lacg030175/UNSW-NB15/resolve/main/standard/test-00000-of-00001.parquet
+
+  sha256:
+    # Integrity pins for the official CSV partitions (verified against every
+    # fetched CSV; parquet mirrors are different containers and are validated
+    # by row count + label counts instead).
+    official_train_csv: bec7dd5ec88dc2a0ccc7a07879d338395ed7421750f675fd0339e07dfe0648fa
+    official_test_csv: 734fe6642edf758f7c94d7d9149426b49d202fe8e7bf0bef47392489c3c0a559
+  expected:
+    train_rows: 175341
+    test_rows: 82332
+    label_counts:
+      train: {0: 56000, 1: 119341}
+      test: {0: 37000, 1: 45332}
+
+  paths:
+    raw_dir: data/raw
+    processed_dir: data/processed
+  # Column names are part of the UNSW-NB15 schema contract and are fixed in
+  # src/data/schema.py (label_column = "label", category_column = "attack_cat").
+
+preprocessing:
+  # Cleaning and leakage control are computed in MODEL SPACE: rows are
+  # signature-hashed on the 12 derived features (src/features.py), i.e. the
+  # space the classifier actually sees. Rows identical to the model but
+  # differing in unused raw columns are still caught.
+  drop_within_split_duplicates: true
+  # Test/validation rows whose model-space signature already appears in the
+  # training split are removed: they would leak training information into the
+  # held-out sets and inflate every reported metric.
+  drop_cross_split_leakage: true
+  # Stratified hold-out carved from the official training partition.
+  val_fraction: 0.2
+  seed: 42
+
+# Byte-count semantics: the dataset records IP-level bytes (minimum observed
+# sbytes = 28 = IPv4 header + ICMP header). Open vSwitch counts L2 frames,
+# so live counters are corrected by subtracting this header size per packet.
+flow_alignment:
+  l2_header_bytes: 14
