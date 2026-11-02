@@ -1,0 +1,5 @@
+# SDN prototype dependencies — Linux only (Ubuntu 22.04 recommended).
+# Mininet and Open vSwitch must be installed from the OS:
+#     bash scripts/setup_sdn_vm.sh
+ryu==4.34
+eventlet==0.33.3
