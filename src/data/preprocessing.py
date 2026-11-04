@@ -172,3 +172,75 @@ def build_processed(force_download: bool = False) -> dict[str, Any]:
     train_df = _with_row_ids(train_df, "train")
     val_df = _with_row_ids(val_df, "val")
     test_df = _with_row_ids(test.reset_index(drop=True), "test")
+
+    for name, df in (("train", train_df), ("val", val_df), ("test", test_df)):
+        df.to_parquet(processed_dir / SPLIT_FILES[name], index=False)
+
+    assignments = pd.concat(
+        [
+            pd.DataFrame({"row_id": df["row_id"], "split": name})
+            for name, df in (("train", train_df), ("val", val_df), ("test", test_df))
+        ],
+        ignore_index=True,
+    )
+    assignments.to_csv(processed_dir / "split_assignments.csv", index=False)
+
+    report = {
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "dataset": cfg["dataset"]["name"],
+        "sources": {p: str(raw_paths[p].name) for p in raw_paths},
+        "schema": schema_summaries,
+        "cleaning": {"train": train_stats, "test": test_stats},
+        "signature_space": {
+            "columns": list(FEATURE_ORDER),
+            "note": (
+                "conflict/duplicate/leakage signatures are hashes of the 12 model "
+                "features (src/features.py) — the space the classifier sees"
+            ),
+        },
+        "cross_split_leakage_rows_removed_from_test": leakage_test,
+        "cross_split_leakage_rows_removed_from_val": leakage_val,
+        "seed": cfg["preprocessing"]["seed"],
+        "val_fraction": cfg["preprocessing"]["val_fraction"],
+        "splits": {
+            "train": _summary(train_df),
+            "val": _summary(val_df),
+            "test": _summary(test_df),
+        },
+        "files": {**SPLIT_FILES, "split_assignments": "split_assignments.csv"},
+    }
+    (processed_dir / "preprocessing_report.json").write_text(
+        json.dumps(report, indent=2, sort_keys=True), encoding="utf-8"
+    )
+    return report
+
+
+def load_processed(processed_dir: Path | None = None) -> dict[str, pd.DataFrame]:
+    """Load train/val/test produced by build_processed()."""
+    cfg = load_config("data")
+    processed_dir = processed_dir or resolve_path(cfg["dataset"]["paths"]["processed_dir"])
+    out = {}
+    for name, fname in SPLIT_FILES.items():
+        path = processed_dir / fname
+        if not path.exists():
+            raise FileNotFoundError(
+                f"{path} not found — run `python -m src.data.preprocessing` first"
+            )
+        out[name] = pd.read_parquet(path)
+    return out
+
+
+def main() -> None:
+    report = build_processed()
+    print(json.dumps(report["splits"], indent=2))
+    print(f"cleaning: {json.dumps(report['cleaning'])}")
+    print(
+        "cross-split leakage removed — test: "
+        f"{report['cross_split_leakage_rows_removed_from_test']}, "
+        f"val: {report['cross_split_leakage_rows_removed_from_val']}"
+    )
+    print(f"processed -> {resolve_path(load_config('data')['dataset']['paths']['processed_dir'])}")
+
+
+if __name__ == "__main__":
+    main()
