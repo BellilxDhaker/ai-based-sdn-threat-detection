@@ -1,0 +1,60 @@
+# Mininet + Ryu prototype configuration.
+# Safety defaults: mitigation enabled but in TEST MODE (log-only) until you
+# explicitly set mitigation.test_mode: false.
+
+topology:
+  switch: s1
+  controller_host: c0            # remote controller (Ryu), Mininet's default
+  controller_port: 6653
+  client: {name: h1, ip: 10.0.0.1/24}
+  server: {name: h2, ip: 10.0.0.2/24}
+  attacker: {name: h3, ip: 10.0.0.3/24}
+
+traffic:
+  normal:
+    # h1 -> h2 ping + bulk UDP sender; parameters used by scripts/generate_traffic.py
+    ping_interval_sec: 0.2
+    ping_count: 50
+    udp_pps: 200
+    udp_payload_bytes: 512
+    duration_sec: 30
+  attack:
+    type: udp_flood
+    udp_pps: 5000
+    udp_payload_bytes: 64
+    duration_sec: 20
+
+detector:
+  source: model                 # model | threshold  (selects detector for mitigation)
+  model_path: models/rf_model.joblib
+  feature_spec_path: models/feature_spec.json
+  threshold_path: models/threshold_baseline.json   # used when source: threshold
+  min_confidence: 0.70          # P(attack) required before any action is taken
+
+flow_alignment:
+  # OpenFlow byte counters include the 14-byte Ethernet header; the dataset
+  # records IP-level bytes. The same subtraction is applied on both paths.
+  l2_header_bytes: 14
+
+measurement:
+  poll_interval_sec: 1.0        # OpenFlow stats polling period
+  min_packets: 8                # do not classify flows with fewer packets
+  min_observable_sec: 1.0       # earliest evaluation after flow start
+  idle_finalize_sec: 2.0        # finalise a flow after this much silence
+  max_window_sec: 10.0          # hard evaluation deadline for long-lived flows
+  flow_idle_timeout_sec: 5.0    # OVS idle timeout of installed forwarding rules
+  flow_hard_timeout_sec: 30.0   # OVS hard timeout of installed forwarding rules
+
+mitigation:
+  enabled: true
+  test_mode: true               # true: log "would block" only, no flow-mod
+  block_hard_timeout_sec: 30    # block rules self-expire (safety net)
+  max_blocks_per_minute: 30     # rate limit on rule installation
+  max_tracked_flows: 2000       # memory guard; oldest entries evicted
+  # Never blocked regardless of prediction: broadcast/multicast, ARP, IPv6 ND, DHCP.
+  protected_hosts: []           # optional extra IPs (e.g. the Mininet host running the app)
+  log_every_decision: true
+
+logging:
+  file: reports/experiments/sdn_events.jsonl
+  level: INFO
