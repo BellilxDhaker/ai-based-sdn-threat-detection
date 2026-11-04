@@ -143,3 +143,68 @@ def best_threshold_by_fpr_cap(
             best_t, best_key = float(t), key
     metrics = compute_metrics(y_true, predict_at_threshold(y_score, best_t), y_score)
     return best_t, metrics
+
+
+def bootstrap_metric_cis(
+    y_true: Sequence[int],
+    y_pred: Sequence[int],
+    *,
+    metrics: Sequence[str] = BOOTSTRAP_CI_METRICS,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict[str, dict[str, float]]:
+    """Percentile-bootstrap 95% CIs for thresholded metrics (resampled rows)."""
+    y_true = np.asarray(y_true, dtype=int)
+    y_pred = np.asarray(y_pred, dtype=int)
+    if len(y_true) == 0:
+        return {m: {"point": float("nan"), "ci_low": float("nan"),
+                    "ci_high": float("nan")} for m in metrics}
+    point = compute_metrics(y_true, y_pred, partial_auc_max_fpr=None)
+    rng = np.random.default_rng(seed)
+    n = len(y_true)
+    samples: dict[str, list[float]] = {m: [] for m in metrics}
+    for _ in range(n_boot):
+        idx = rng.integers(0, n, n)
+        m = compute_metrics(y_true[idx], y_pred[idx], partial_auc_max_fpr=None)
+        for key in metrics:
+            samples[key].append(m[key])
+    out: dict[str, dict[str, float]] = {}
+    for key in metrics:
+        arr = np.asarray(samples[key], dtype=float)
+        lo, hi = np.percentile(arr, [2.5, 97.5])
+        out[key] = {
+            "point": float(point[key]),
+            "ci_low": float(lo),
+            "ci_high": float(hi),
+            "n_boot": int(n_boot),
+        }
+    return out
+
+
+def per_category_recall(
+    df: pd.DataFrame, y_pred: Sequence[int], category_col: str = "attack_cat"
+) -> pd.DataFrame:
+    """Recall per attack category plus normal-traffic specificity (test split)."""
+    y_true = df["label"].astype(int).to_numpy()
+    y_pred = np.asarray(y_pred, dtype=int)
+    rows = []
+    for cat in sorted(df[category_col].unique()):
+        mask = (df[category_col] == cat).to_numpy()
+        y_c, p_c = y_true[mask], y_pred[mask]
+        support = int(mask.sum())
+        if cat.strip().lower() == "normal":
+            detected = int((p_c == 0).sum())          # correctly kept normal flows
+            recall = detected / support if support else 0.0
+            rows.append({
+                "category": "Normal", "support": support, "correctly_handled": detected,
+                "recall": recall, "metric": "specificity (normal kept)",
+            })
+        else:
+            detected = int((p_c == 1).sum())          # attacks caught
+            recall = detected / support if support else 0.0
+            rows.append({
+                "category": cat, "support": support, "correctly_handled": detected,
+                "recall": recall, "metric": "attack recall",
+            })
+    table = pd.DataFrame(rows).sort_values("support", ascending=False).reset_index(drop=True)
+    return table
