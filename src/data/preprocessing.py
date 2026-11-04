@@ -113,3 +113,62 @@ def drop_cross_split_leakage(
     if cfg["preprocessing"]["drop_cross_split_leakage"]:
         test = test[~leak].copy().reset_index(drop=True)
     return train, test, n
+
+
+def _with_row_ids(df: pd.DataFrame, partition: str) -> pd.DataFrame:
+    out = df.copy()
+    if "id" in out.columns:
+        out.insert(0, "row_id", [f"{partition}:{int(i)}" for i in out["id"]])
+    else:
+        out.insert(0, "row_id", [f"{partition}:{i + 1}" for i in range(len(out))])
+    return out
+
+
+def _summary(df: pd.DataFrame) -> dict[str, Any]:
+    counts = {int(k): int(v) for k, v in df[LABEL_COLUMN].astype(int).value_counts().items()}
+    return {
+        "rows": int(len(df)),
+        "label_counts": counts,
+        "attack_ratio": round(counts.get(1, 0) / max(len(df), 1), 4),
+    }
+
+
+def build_processed(force_download: bool = False) -> dict[str, Any]:
+    """Run the full data pipeline; writes data/processed/* and returns the report."""
+    cfg = load_config("data")
+    raw_paths = download_dataset(force=force_download)
+    raw_dir = resolve_path(cfg["dataset"]["paths"]["raw_dir"])
+    processed_dir = resolve_path(cfg["dataset"]["paths"]["processed_dir"])
+    processed_dir.mkdir(parents=True, exist_ok=True)
+    expected = cfg["dataset"]["expected"]
+
+    raw: dict[str, pd.DataFrame] = {}
+    schema_summaries = {}
+    for partition in ("train", "test"):
+        df = read_table(raw_paths[partition])
+        schema_summaries[partition] = validate_raw_schema(
+            df,
+            partition=partition,
+            expected_rows=expected[f"{partition}_rows"],
+            expected_label_counts=expected["label_counts"][partition],
+        )
+        raw[partition] = df
+
+    train, train_stats = clean_partition(raw["train"], "train", cfg)
+    test, test_stats = clean_partition(raw["test"], "test", cfg)
+    train, test, leakage_test = drop_cross_split_leakage(train, test, cfg)
+
+    train_df, val_df = train_test_split(
+        train,
+        test_size=cfg["preprocessing"]["val_fraction"],
+        random_state=cfg["preprocessing"]["seed"],
+        stratify=train[LABEL_COLUMN],
+    )
+    # The validation split must also be free of model-space train overlap,
+    # otherwise the threshold/FPR estimates are optimistic.
+    train_df, val_df, leakage_val = drop_cross_split_leakage(
+        train_df.reset_index(drop=True), val_df.reset_index(drop=True), cfg
+    )
+    train_df = _with_row_ids(train_df, "train")
+    val_df = _with_row_ids(val_df, "val")
+    test_df = _with_row_ids(test.reset_index(drop=True), "test")
