@@ -1,0 +1,11 @@
+category,support,correctly_handled,recall,metric
+Normal,26456,23540,0.8897792561233746,specificity (normal kept)
+Exploits,7013,6622,0.9442463995437046,attack recall
+Fuzzers,3739,1978,0.5290184541321209,attack recall
+Reconnaissance,1854,1804,0.9730312837108953,attack recall
+DoS,1140,1037,0.9096491228070176,attack recall
+Generic,623,553,0.8876404494382022,attack recall
+Shellcode,279,199,0.7132616487455197,attack recall
+Analysis,68,12,0.17647058823529413,attack recall
+Backdoor,66,58,0.8787878787878788,attack recall
+Worms,39,37,0.9487179487179487,attack recall

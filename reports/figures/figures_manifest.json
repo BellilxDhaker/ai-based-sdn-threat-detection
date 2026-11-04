@@ -1,0 +1,9 @@
+{
+  "confusion_matrix": "reports\\figures\\confusion_matrix_test.png",
+  "roc_pr": "reports\\figures\\roc_pr_curves.png",
+  "threshold_selection": "reports\\figures\\threshold_selection.png",
+  "feature_importance": "reports\\figures\\feature_importance.png",
+  "per_category": "reports\\figures\\per_category_recall.png",
+  "score_distribution": "reports\\figures\\score_distribution_test.png",
+  "split_distribution": "reports\\figures\\split_distribution.png"
+}
