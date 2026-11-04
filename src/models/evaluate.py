@@ -208,6 +208,56 @@ def per_category_recall(
             })
     table = pd.DataFrame(rows).sort_values("support", ascending=False).reset_index(drop=True)
     return table
+
+
+# --------------------------------------------------------------------------- #
+# Inference timing (the controller's hot path)
+# --------------------------------------------------------------------------- #
+def measure_inference(
+    model: Any, X_test: pd.DataFrame, n_single: int = 300, seed: int = 42
+) -> dict[str, Any]:
+    """Latency of the exact production code paths.
+
+    Mirrors ``ModelBundle``: single-row scoring runs with ``n_jobs=1`` (parallel
+    dispatch dominates tiny calls), batch scoring runs with ``n_jobs=-1``
+    (the controller's micro-batch path). ``n_jobs`` is restored afterwards.
+    """
+    previous_jobs = getattr(model, "n_jobs", None)
+    rows = [X_test.iloc[i].tolist() for i in range(len(X_test))]
+
+    if previous_jobs is not None:
+        model.n_jobs = -1
+    model.predict_proba([rows[0]])  # warm-up (incl. worker pool)
+    t0 = time.perf_counter()
+    model.predict_proba(rows)
+    batch_us = (time.perf_counter() - t0) / len(rows) * 1e6
+
+    if previous_jobs is not None:
+        model.n_jobs = 1
+    rng = np.random.default_rng(seed)
+    idx = rng.choice(len(rows), size=min(n_single, len(rows)), replace=False)
+    lat = []
+    for i in idx:
+        t = time.perf_counter()
+        model.predict_proba([rows[i]])
+        lat.append((time.perf_counter() - t) * 1000.0)
+
+    if previous_jobs is not None:
+        model.n_jobs = previous_jobs
+    return {
+        "single_flow_ms": {
+            "mean": float(np.mean(lat)),
+            "median": float(np.median(lat)),
+            "p95": float(np.percentile(lat, 95)),
+            "samples": int(len(lat)),
+            "n_jobs": 1,
+        },
+        "batch_us_per_flow": float(batch_us),
+        "batch_size": int(len(rows)),
+        "batch_n_jobs": -1,
+    }
+
+
 # --------------------------------------------------------------------------- #
 # Plots
 # --------------------------------------------------------------------------- #
